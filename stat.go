@@ -12,7 +12,7 @@ func Stat(path string) StatInfo {
 		path: path,
 		skip: false,
 	}
-	stat, err := os.Stat(path)
+	stat, err := os.Lstat(path)
 	if err != nil {
 		info.err = err
 	} else {

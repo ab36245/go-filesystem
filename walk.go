@@ -10,12 +10,17 @@ func Walk(path string) iter.Seq[*WalkItem] {
 
 func WalkWithOptions(path string, options WalkOptions) iter.Seq[*WalkItem] {
 	return func(yield func(*WalkItem) bool) {
-		walkPath(path, options, yield)
+		w := &walker{
+			options: options,
+			yield:   yield,
+		}
+		w.walk(path)
 	}
 }
 
 type WalkOptions struct {
-	Sort bool
+	FollowSymlinks bool
+	Sort           bool
 }
 
 type WalkItem struct {
@@ -27,30 +32,36 @@ func (i *WalkItem) Skip() {
 	i.skip = true
 }
 
-func walkPath(path string, options WalkOptions, yield func(*WalkItem) bool) bool {
-	item := Lstat(path)
+type walker struct {
+	options WalkOptions
+	yield   func(*WalkItem) bool
+	visited map[string]struct{}
+}
+
+func (w *walker) walk(path string) bool {
+	var item Item
+	if w.options.FollowSymlinks {
+		item = Stat(path)
+	} else {
+		item = Lstat(path)
+	}
 	walk := WalkItem{
 		Item: item,
 		skip: false,
 	}
-	if !yield(&walk) {
+	if !w.yield(&walk) {
 		return false
 	}
 	if walk.skip {
 		return true
 	}
-
-	switch item := item.(type) {
-	case Dir:
-		entries := item.Entries(options.Sort)
+	if item, ok := item.(Dir); ok {
+		entries := item.Entries(w.options.Sort)
 		for _, entry := range entries {
-			if !walkPath(entry.Path(), options, yield) {
+			if !w.walk(entry.Path()) {
 				return false
 			}
 		}
-	case Symlink:
-		// TODO
-	default:
 	}
 	return true
 }

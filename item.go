@@ -9,62 +9,18 @@ import (
 )
 
 type Item interface {
-	IsBlockDevice() bool
-	IsCharDevice() bool
-	IsDevice() bool
-	IsDir() bool
-	IsInvalid() bool
-	IsNamedPipe() bool
-	IsRegular() bool
-	IsSocket() bool
-	IsSymlink() bool
-	IsValid() bool
+	Ext() string
 	Path() string
 	String() string
 }
 
 type item struct {
 	path string
+	flag string
 }
 
-func (_ item) IsBlockDevice() bool {
-	return false
-}
-
-func (_ item) IsCharDevice() bool {
-	return false
-}
-
-func (_ item) IsDevice() bool {
-	return false
-}
-
-func (_ item) IsDir() bool {
-	return false
-}
-
-func (_ item) IsInvalid() bool {
-	return false
-}
-
-func (_ item) IsNamedPipe() bool {
-	return false
-}
-
-func (_ item) IsRegular() bool {
-	return false
-}
-
-func (_ item) IsSocket() bool {
-	return false
-}
-
-func (_ item) IsSymlink() bool {
-	return false
-}
-
-func (_ item) IsValid() bool {
-	return false
+func (i item) Ext() string {
+	return filepath.Ext(i.path)
 }
 
 func (i item) Path() string {
@@ -86,16 +42,12 @@ type Invalid struct {
 	err error
 }
 
-func (_ Invalid) IsInvalid() bool {
-	return true
-}
-
 func (i Invalid) Error() error {
 	return i.err
 }
 
 func (i Invalid) String() string {
-	return i.str("Invalid", fmt.Sprintf("%q", i.err))
+	return fmt.Sprintf("%s %s: %s", i.flag, i.path, i.err)
 }
 
 type Valid struct {
@@ -103,52 +55,20 @@ type Valid struct {
 	fs.FileInfo
 }
 
-func (v Valid) IsDir() bool {
-	return v.IsDir()
-}
-
-func (_ Valid) IsValid() bool {
-	return true
+func (v Valid) String() string {
+	return fmt.Sprintf("%s %s", v.flag, v.path)
 }
 
 type BlockDevice struct {
 	Valid
 }
 
-func (_ BlockDevice) IsBlockDevice() bool {
-	return true
-}
-
-func (_ BlockDevice) IsDevice() bool {
-	return true
-}
-
-func (i BlockDevice) String() string {
-	return i.str("BlockDevice", "")
-}
-
 type CharDevice struct {
 	Valid
 }
 
-func (_ CharDevice) IsCharDevice() bool {
-	return true
-}
-
-func (_ CharDevice) IsDevice() bool {
-	return true
-}
-
-func (i CharDevice) String() string {
-	return i.str("CharDevice", "")
-}
-
 type Dir struct {
 	Valid
-}
-
-func (d Dir) String() string {
-	return d.str("Dir", "")
 }
 
 func (d Dir) Entries(doSort bool) []Item {
@@ -167,12 +87,13 @@ func (d Dir) Entries(doSort bool) []Item {
 	for _, dirEntry := range dirEntries {
 		fileInfo, err := dirEntry.Info()
 		path := filepath.Join(d.path, fileInfo.Name())
+		var item Item
 		if err != nil {
-			items = append(items, itemFromError(path, err))
-
+			item = itemFromError(path, err)
 		} else {
-			items = append(items, itemFromFileInfo(path, fileInfo))
+			item = itemFromFileInfo(path, fileInfo)
 		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -181,48 +102,40 @@ type NamedPipe struct {
 	Valid
 }
 
-func (_ NamedPipe) IsNamedPipe() bool {
-	return true
-}
-
-func (s NamedPipe) String() string {
-	return s.str("NamedPipe", "")
-}
-
 type Regular struct {
 	Valid
 }
 
-func (_ Regular) IsRegular() bool {
+func (r Regular) IsText() bool {
+	file, err := os.Open(r.path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+
+	data := make([]byte, 4096)
+	read, err := file.Read(data)
+	if err != nil {
+		return false
+	}
+	for i := range read {
+		if data[i] == 0 {
+			return false
+		}
+	}
 	return true
 }
 
 func (r Regular) String() string {
-	return r.str("Regular", fmt.Sprintf("%d bytes", r.Size()))
+	return fmt.Sprintf("%s %s (%d bytes)", r.flag, r.path, r.Size())
 }
 
 type Socket struct {
 	Valid
 }
 
-func (_ Socket) IsSocket() bool {
-	return true
-}
-
-func (s Socket) String() string {
-	return s.str("Socket", "")
-}
-
 type Symlink struct {
 	Valid
-}
-
-func (_ Symlink) IsSymlink() bool {
-	return true
-}
-
-func (s Symlink) String() string {
-	return s.str("Symlink", "")
 }
 
 func (s Symlink) Read() Item {
@@ -241,34 +154,40 @@ func (s Symlink) Resolve() Item {
 	return itemFromLstat(path)
 }
 
-func itemFromError(path string, err error) Item {
-	return Invalid{
-		item: item{path},
-		err:  err,
+func itemCreate(path, flag string) item {
+	return item{
+		flag: flag,
+		path: path,
 	}
 }
 
+func itemFromError(path string, err error) Item {
+	return Invalid{itemCreate(path, "x"), err}
+}
+
 func itemFromFileInfo(path string, fileInfo fs.FileInfo) Item {
-	valid := Valid{
-		item:     item{path},
-		FileInfo: fileInfo,
+	valid := func(flag string) Valid {
+		return Valid{
+			item:     itemCreate(path, flag),
+			FileInfo: fileInfo,
+		}
 	}
 	mode := fileInfo.Mode() & fs.ModeType
 	switch mode {
 	case 0:
-		return Regular{valid}
+		return Regular{valid("-")}
 	case fs.ModeCharDevice:
-		return CharDevice{valid}
+		return CharDevice{valid("c")}
 	case fs.ModeDevice:
-		return BlockDevice{valid}
+		return BlockDevice{valid("b")}
 	case fs.ModeDir:
-		return Dir{valid}
+		return Dir{valid("d")}
 	case fs.ModeNamedPipe:
-		return NamedPipe{valid}
+		return NamedPipe{valid("p")}
 	case fs.ModeSocket:
-		return Socket{valid}
+		return Socket{valid("s")}
 	case fs.ModeSymlink:
-		return Symlink{valid}
+		return Symlink{valid("l")}
 	}
 	return itemFromError(path, fmt.Errorf("unknown mode: %08x", mode))
 }

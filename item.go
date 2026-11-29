@@ -5,12 +5,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strings"
 )
 
 type Item interface {
+	// File extension.
+	//
 	Ext() string
+
+	// OS-specific file identifier.
+	//
+	// On Unix this is a concatenation of the device id and inode number in hex.
+	Id() string
+
+	// OS-specific path.
+	//
+	// This includes OS path separators such as forward slash for Unix and
+	// backward slash for Windows.
 	Path() string
+
 	String() string
 }
 
@@ -27,15 +41,15 @@ func (i item) Path() string {
 	return i.path
 }
 
-func (i item) str(kind string, extra string) string {
-	s := i.path
-	s += ": " + kind
-	if extra != "" {
-		s += ": " + extra
-	}
-	return s
+// func (i item) str(kind string, extra string) string {
+// 	s := i.path
+// 	s += ": " + kind
+// 	if extra != "" {
+// 		s += ": " + extra
+// 	}
+// 	return s
 
-}
+// }
 
 type Invalid struct {
 	item
@@ -44,6 +58,10 @@ type Invalid struct {
 
 func (i Invalid) Error() error {
 	return i.err
+}
+
+func (i Invalid) Id() string {
+	return ""
 }
 
 func (i Invalid) String() string {
@@ -78,8 +96,11 @@ func (d Dir) Entries(doSort bool) []Item {
 	}
 
 	if doSort {
-		sort.Slice(dirEntries, func(i, j int) bool {
-			return dirEntries[i].Name() < dirEntries[j].Name()
+		// sort.Slice(dirEntries, func(i, j int) bool {
+		// 	return dirEntries[i].Name() < dirEntries[j].Name()
+		// })
+		slices.SortFunc(dirEntries, func(a, b fs.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
 		})
 	}
 

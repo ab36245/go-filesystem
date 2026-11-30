@@ -20,6 +20,7 @@ func WalkWithOptions(path string, options WalkOptions) iter.Seq[*WalkItem] {
 
 type WalkOptions struct {
 	FollowSymlinks bool
+	IncludeIds     bool
 	Sort           bool
 }
 
